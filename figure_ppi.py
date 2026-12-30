@@ -1,7 +1,7 @@
 """Check source pixel budgets for scientific figures, without modifying images."""
 import argparse
 import csv
-from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 from pathlib import Path
 import sys
 import warnings
@@ -9,13 +9,15 @@ import warnings
 MM = Decimal("25.4")
 
 
-def measure(px, width_mm, dpi):
-    """Return conservative PPI, required pixels, and maximum width at target."""
+def measure(px, width_mm, dpi, cols=1):
+    """Check one panel in a grid whose net width excludes gaps and margins."""
     width = Decimal(str(width_mm))
-    if px <= 0 or dpi <= 0 or not width.is_finite() or width <= 0:
-        raise ValueError("width, pixels and dpi must be positive")
-    required = int((width * dpi / MM).to_integral_value(rounding=ROUND_CEILING))
-    ppi = (px * MM / width).quantize(Decimal("0.01"), rounding=ROUND_FLOOR)
+    if px <= 0 or dpi <= 0 or cols <= 0 or not width.is_finite() or width <= 0:
+        raise ValueError("width, pixels, columns and dpi must be positive")
+    # Divide only once. A repeating per-column decimal can round an exact
+    # pixel count slightly upward before the final ceiling.
+    required = int((width * dpi / (MM * cols)).to_integral_value(rounding=ROUND_CEILING))
+    ppi = (px * MM * cols / width).quantize(Decimal("0.01"), rounding=ROUND_FLOOR)
     limit = (px * MM / dpi).quantize(Decimal("0.01"), rounding=ROUND_FLOOR)
     return ppi, required, limit
 
@@ -35,14 +37,21 @@ def safe_name(name):
     return "'" + name if name.lstrip().startswith(("=", "+", "-", "@")) else name
 
 
+def millimetres(value):
+    try:
+        return Decimal(value)
+    except InvalidOperation:
+        raise argparse.ArgumentTypeError("expected a number in millimetres") from None
+
+
 def main(args=None):
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("files", nargs="*", type=Path, help="local raster images")
     p.add_argument("--pixels", type=int, nargs="+", help="known pixel widths instead of files")
-    p.add_argument("--width", required=True, type=Decimal, help="whole figure width (mm)")
+    p.add_argument("--width", required=True, type=millimetres, help="whole figure width (mm)")
     p.add_argument("--cols", type=int, default=1, help="number of equal-width columns")
-    p.add_argument("--gap", type=Decimal, default=Decimal("0"), help="between columns (mm)")
-    p.add_argument("--margin", type=Decimal, default=Decimal("0"), help="each outer margin (mm)")
+    p.add_argument("--gap", type=millimetres, default=Decimal("0"), help="between columns (mm)")
+    p.add_argument("--margin", type=millimetres, default=Decimal("0"), help="each outer margin (mm)")
     p.add_argument("--dpi", type=int, default=600, help="target pixels per inch")
     p.add_argument("--csv", action="store_true", help="write a report to standard output")
     opt = p.parse_args(args)
@@ -75,7 +84,7 @@ def main(args=None):
         name = item.name if opt.files else f"Panel {i}"
         try:
             px = read_width(item) if opt.files else item
-            ppi, need, limit = measure(px, width, opt.dpi)
+            ppi, need, limit = measure(px, available, opt.dpi, opt.cols)
         except (OSError, ValueError, SyntaxError, TypeError, Warning, OverflowError) as exc:
             print(f"{name}: {exc}", file=sys.stderr)
             result = 2

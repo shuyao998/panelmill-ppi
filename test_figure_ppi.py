@@ -26,6 +26,30 @@ class Tests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             main("--width 10 --margin 5 --pixels 100".split())
 
+    def test_repeating_panel_width(self):
+        for width, need, rc in [("88.9", 350, 0), ("88.90000001", 351, 1)]:
+            with self.subTest(width=width):
+                text = io.StringIO()
+                with contextlib.redirect_stdout(text):
+                    result = main(["--pixels", "350", "--width", width, "--cols", "6", "--dpi", "600"])
+                self.assertEqual(result, rc)
+                self.assertIn(f"350/{need} px", text.getvalue())
+                if not rc:
+                    self.assertIn("600.00 PPI", text.getvalue())
+
+    def test_invalid_millimetres(self):
+        for flag in ("--width", "--gap", "--margin"):
+            with self.subTest(flag=flag):
+                err = io.StringIO()
+                args = ["--pixels", "800", "--width", "abc" if flag == "--width" else "160"]
+                if flag != "--width":
+                    args.extend([flag, "abc"])
+                with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as exc:
+                    main(args)
+                self.assertEqual(exc.exception.code, 2)
+                self.assertIn(flag + ": expected a number in millimetres", err.getvalue())
+                self.assertNotIn("Traceback", err.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
